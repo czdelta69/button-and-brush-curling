@@ -8,7 +8,7 @@ export const SHEET = {
   houseR: [128, 92, 56, 20],          // 12ft, 8ft, 4ft, button
   stoneR: 15,
 };
-export const MATCH = { ends: 4, stonesPerEnd: 6 };
+export const MATCH = { ends: 8, stonesPerEnd: 8 };
 export const TEAMS = [
   { id: 0, name: 'YOU', label: 'Crimson', main: '#c62f3b', dark: '#7e1a24', light: '#f2a0a6' },
   { id: 1, name: 'AI', label: 'Teal', main: '#0e7c86', dark: '#074a50', light: '#8fd3d9' },

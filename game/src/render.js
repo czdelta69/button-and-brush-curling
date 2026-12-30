@@ -3,6 +3,7 @@
 // the end, the hammer and every end's score.
 import { VIEW, SHEET, TEAMS, COLORS, MATCH } from './config.js';
 import { stonesInHouse } from './physics.js';
+import { MODES, RIVALS } from './modes.js';
 
 const pebbles = [];
 {
@@ -28,17 +29,55 @@ export function drawScene(ctx, state, now) {
   }
   drawScoreboard(ctx, state);
   drawMessage(ctx, state, now);
-  if (state.phase === 'title') drawTitle(ctx, now);
+  if (state.phase === 'title') drawTitle(ctx, state, now);
   if (state.phase === 'matchEnd') drawMatchEnd(ctx, state);
 }
 
 function drawBackdrop(ctx) {
   const g = ctx.createLinearGradient(0, 0, 0, VIEW.h);
-  g.addColorStop(0, '#102636'); g.addColorStop(1, '#08141f');
+  g.addColorStop(0, '#16283a'); g.addColorStop(0.5, '#0d1d2c'); g.addColorStop(1, '#07121d');
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, VIEW.w, VIEW.h);
-  ctx.fillStyle = 'rgba(255,255,255,0.05)';
-  for (let x = 0; x < VIEW.w; x += 86) ctx.fillRect(x, 0, 2, VIEW.h);
+  // Timber wall panels of the lantern rink.
+  for (let x = 0; x < VIEW.w; x += 86) {
+    ctx.fillStyle = 'rgba(255,190,110,0.045)';
+    ctx.fillRect(x, 0, 42, VIEW.h);
+    ctx.fillStyle = 'rgba(0,0,0,0.25)';
+    ctx.fillRect(x + 42, 0, 2, VIEW.h);
+  }
+  drawLanterns(ctx);
+  drawCrowd(ctx);
+}
+
+// Warm paper lanterns strung over the sheet — the rink's character.
+function drawLanterns(ctx) {
+  for (let i = 0; i < 9; i++) {
+    const x = 90 + i * 138;
+    const y = 108 + Math.sin(i * 1.7) * 4;
+    const glow = ctx.createRadialGradient(x, y, 2, x, y, 46);
+    glow.addColorStop(0, 'rgba(255,196,96,0.5)');
+    glow.addColorStop(1, 'rgba(255,196,96,0)');
+    ctx.fillStyle = glow;
+    ctx.beginPath(); ctx.arc(x, y, 46, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = i % 2 ? '#e8b33c' : '#d96b4a';
+    ctx.beginPath(); ctx.ellipse(x, y, 13, 10, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = 'rgba(90,40,10,0.55)'; ctx.lineWidth = 1;
+    for (const dx of [-8, -4, 0, 4, 8]) {
+      ctx.beginPath(); ctx.ellipse(x + dx * 0.4, y, 13 - Math.abs(dx), 10, 0, 0, Math.PI * 2); ctx.stroke();
+    }
+  }
+}
+
+// Spectator silhouettes along the bottom boards.
+function drawCrowd(ctx) {
+  let seed = 987654;
+  const rand = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+  for (let x = 24; x < VIEW.w - 10; x += 26) {
+    const y = 692 + rand() * 16;
+    ctx.fillStyle = `rgba(${20 + rand() * 40},${34 + rand() * 30},${48 + rand() * 30},0.9)`;
+    ctx.beginPath(); ctx.arc(x, y, 8 + rand() * 3, 0, Math.PI * 2); ctx.fill();
+    ctx.fillRect(x - 9, y + 6, 18, 22);
+  }
 }
 
 function roundRect(ctx, x, y, w, h, r) {
@@ -262,49 +301,48 @@ function drawScoreboard(ctx, state) {
   roundRect(ctx, x, y, w, h, 14); ctx.fill();
   ctx.strokeStyle = COLORS.panelLine; ctx.lineWidth = 1.5; ctx.stroke();
 
-  label(ctx, 'BUTTON & BRUSH', x + 22, y + 27, 21, COLORS.text, 'left', 900);
-  label(ctx, `END ${Math.min(state.end, MATCH.ends)} / ${MATCH.ends}`, x + 22, y + 58, 14, COLORS.gold, 'left', 800);
-  const hammerTeam = TEAMS[state.hammer];
-  label(ctx, `🔨 HAMMER: ${hammerTeam.name}`, x + 150, y + 58, 14, COLORS.text, 'left', 800);
+  label(ctx, 'BUTTON & BRUSH II', x + 22, y + 27, 21, COLORS.text, 'left', 900);
+  label(ctx, `END ${Math.min(state.end, state.endsTotal)} / ${state.endsTotal} · ${state.mode.name}`, x + 22, y + 58, 14, COLORS.gold, 'left', 800);
+  label(ctx, `🔨 HAMMER: ${state.hammer === 0 ? 'YOU' : state.rival.name}`, x + 262, y + 58, 12.5, COLORS.text, 'left', 800);
 
   // Per-end scores, curling-club style.
-  const tableX = x + 430, colW = 52;
+  const tableX = x + 520, colW = state.endsTotal > 6 ? 34 : 52;
   label(ctx, 'END', tableX, y + 22, 11, COLORS.muted, 'center');
-  for (let e = 0; e < MATCH.ends; e++) {
+  for (let e = 0; e < state.endsTotal; e++) {
     label(ctx, String(e + 1), tableX + colW * (e + 1), y + 22, 12,
       e + 1 === state.end ? COLORS.gold : COLORS.muted, 'center', 800);
   }
-  label(ctx, 'TOTAL', tableX + colW * (MATCH.ends + 1) + 16, y + 22, 11, COLORS.muted, 'center');
+  label(ctx, 'TOTAL', tableX + colW * (state.endsTotal + 1) + 16, y + 22, 11, COLORS.muted, 'center');
   TEAMS.forEach((team, t) => {
     const rowY = y + 44 + t * 24;
     ctx.fillStyle = team.main;
     ctx.beginPath(); ctx.arc(tableX - 44, rowY, 8, 0, Math.PI * 2); ctx.fill();
-    label(ctx, team.name, tableX - 30, rowY, 14, COLORS.text, 'left', 800);
-    for (let e = 0; e < MATCH.ends; e++) {
+    label(ctx, t === 0 ? team.name : state.rival.name.split(' ')[0], tableX - 30, rowY, 14, COLORS.text, 'left', 800);
+    for (let e = 0; e < state.endsTotal; e++) {
       const v = state.endScores[e] ? state.endScores[e][t] : null;
       label(ctx, v === null || v === undefined ? '·' : String(v), tableX + colW * (e + 1), rowY, 15,
         v ? COLORS.text : COLORS.muted, 'center', 800);
     }
-    label(ctx, String(state.totals[t]), tableX + colW * (MATCH.ends + 1) + 16, rowY, 19, COLORS.gold, 'center', 900);
+    label(ctx, String(state.totals[t]), tableX + colW * (state.endsTotal + 1) + 16, rowY, 19, COLORS.gold, 'center', 900);
   });
 
   // Stones still to throw this end, and whose turn it is.
   const rightX = x + w - 22;
-  label(ctx, state.phase === 'title' ? 'FIRST END' : `${TEAMS[state.turn].name} TO THROW`,
+  label(ctx, state.phase === 'title' ? 'FIRST END' : `${state.turn === 0 ? 'YOU' : state.rival.name.split(' ')[0]} TO THROW`,
     rightX, y + 26, 15, TEAMS[state.turn].light, 'right', 900);
   for (let t = 0; t < 2; t++) {
     const left = state.stonesLeft[t];
-    for (let i = 0; i < MATCH.stonesPerEnd; i++) {
-      const cx = rightX - i * 20, cy = y + 52 + t * 0;
+    for (let i = 0; i < state.stonesPerEnd; i++) {
+      const cx = rightX - i * 16, cy = y + 52 + t * 0;
       if (t === 1) continue;
       ctx.fillStyle = i < left ? TEAMS[t].main : 'rgba(255,255,255,0.16)';
       ctx.beginPath(); ctx.arc(cx, cy, 7, 0, Math.PI * 2); ctx.fill();
     }
   }
   const aiLeft = state.stonesLeft[1];
-  for (let i = 0; i < MATCH.stonesPerEnd; i++) {
+  for (let i = 0; i < state.stonesPerEnd; i++) {
     ctx.fillStyle = i < aiLeft ? TEAMS[1].main : 'rgba(255,255,255,0.16)';
-    ctx.beginPath(); ctx.arc(rightX - i * 20, y + 72, 5.5, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(rightX - i * 16, y + 72, 5.5, 0, Math.PI * 2); ctx.fill();
   }
   // Shot clock bar for the current delivery.
   if (state.phase === 'aim' || state.phase === 'charge') {
@@ -319,7 +357,7 @@ function drawScoreboard(ctx, state) {
 function drawMessage(ctx, state, now) {
   if (!state.message) return;
   const age = now - state.messageAt;
-  const alpha = age < 2600 ? 1 : Math.max(0, 1 - (age - 2600) / 700);
+  const alpha = state.frozen ? 1 : age < 2600 ? 1 : Math.max(0, 1 - (age - 2600) / 700);
   if (alpha <= 0) return;
   ctx.save();
   ctx.globalAlpha = alpha;
@@ -332,21 +370,38 @@ function drawMessage(ctx, state, now) {
   ctx.restore();
 }
 
-function drawTitle(ctx, now) {
-  ctx.fillStyle = 'rgba(6,17,27,0.62)';
+function drawTitle(ctx, state, now) {
+  ctx.fillStyle = 'rgba(6,17,27,0.66)';
   ctx.fillRect(0, 100, VIEW.w, 560);
-  label(ctx, 'BUTTON & BRUSH', VIEW.w / 2, 238, 74, COLORS.text, 'center', 900);
-  label(ctx, 'Four ends against the teal skip. Closest stone scores — the hammer throws last.',
-    VIEW.w / 2, 292, 21, COLORS.muted, 'center', 600);
-  const lines = [
-    'MOUSE aim  ·  HOLD + RELEASE to set weight  ·  A / D call the curl',
-    'While your stone slides: HOLD MOUSE or S to sweep — longer, straighter',
-    'Arrows fine-tune  ·  SPACE throws  ·  R restarts the match',
-  ];
-  lines.forEach((line, i) => label(ctx, line, VIEW.w / 2, 356 + i * 36, 19, COLORS.text, 'center', 650));
+  label(ctx, 'BUTTON & BRUSH II', VIEW.w / 2, 196, 72, COLORS.text, 'center', 900);
+  label(ctx, 'Lantern Rink Championship — sweep physics, hammer ends, three rival skips.',
+    VIEW.w / 2, 242, 21, COLORS.gold, 'center', 700);
+  // Mode cards, keys 1-3.
+  MODES.forEach((mode, i) => {
+    const cx = VIEW.w / 2 + (i - 1) * 330, cy = 316;
+    const active = state.modeIndex === i;
+    ctx.fillStyle = active ? 'rgba(232,179,60,0.92)' : 'rgba(16,38,54,0.92)';
+    roundRect(ctx, cx - 152, cy - 42, 304, 84, 14); ctx.fill();
+    ctx.strokeStyle = active ? '#fff2cf' : COLORS.panelLine; ctx.lineWidth = 2; ctx.stroke();
+    label(ctx, `${i + 1} · ${mode.name}`, cx, cy - 16, 17, active ? '#23180a' : COLORS.text, 'center', 900);
+    label(ctx, mode.blurb, cx, cy + 14, 13, active ? '#4a3510' : COLORS.muted, 'center', 650);
+  });
+  // Rival ladder, Q/W to choose.
+  label(ctx, 'RIVAL SKIP  (Q / W)', VIEW.w / 2, 392, 13, COLORS.muted, 'center', 800);
+  RIVALS.forEach((rival, i) => {
+    const cx = VIEW.w / 2 + (i - 1) * 330, cy = 436;
+    const active = state.rivalIndex === i;
+    ctx.fillStyle = active ? 'rgba(14,124,134,0.95)' : 'rgba(16,38,54,0.85)';
+    roundRect(ctx, cx - 152, cy - 30, 304, 60, 12); ctx.fill();
+    ctx.strokeStyle = active ? '#8fd3d9' : COLORS.panelLine; ctx.lineWidth = 2; ctx.stroke();
+    label(ctx, `${rival.name} — ${rival.title}`, cx, cy - 9, 14, COLORS.text, 'center', 900);
+    label(ctx, rival.motto, cx, cy + 14, 13.5, active ? '#d7f2f4' : COLORS.muted, 'center', 600);
+  });
+  label(ctx, 'MOUSE aim · HOLD + RELEASE weight · A/D curl · HOLD MOUSE or S to sweep',
+    VIEW.w / 2, 512, 18, COLORS.text, 'center', 650);
   const pulse = 0.72 + Math.sin(now / 320) * 0.28;
   ctx.save(); ctx.globalAlpha = pulse;
-  label(ctx, 'CLICK OR PRESS SPACE TO PLAY', VIEW.w / 2, 512, 26, COLORS.gold, 'center', 900);
+  label(ctx, 'CLICK OR PRESS SPACE TO PLAY', VIEW.w / 2, 556, 26, COLORS.gold, 'center', 900);
   ctx.restore();
 }
 
@@ -354,9 +409,9 @@ function drawMatchEnd(ctx, state) {
   ctx.fillStyle = 'rgba(6,17,27,0.66)';
   ctx.fillRect(0, 100, VIEW.w, 560);
   const [you, ai] = state.totals;
-  const headline = you > ai ? 'YOU WIN THE MATCH!' : you < ai ? 'TEAL TAKES IT' : 'A PEEL — ALL SQUARE';
-  label(ctx, headline, VIEW.w / 2, 300, 58, COLORS.gold, 'center', 900);
-  label(ctx, `Final score  YOU ${you} — ${ai} AI`, VIEW.w / 2, 364, 30, COLORS.text, 'center', 800);
+  const headline = you > ai ? 'YOU WIN THE MATCH!' : you < ai ? `${state.rival.name} TAKES IT` : 'A PEEL — ALL SQUARE';
+  label(ctx, headline, VIEW.w / 2, 300, 54, COLORS.gold, 'center', 900);
+  label(ctx, `Final score  YOU ${you} — ${ai} ${state.rival.name}`, VIEW.w / 2, 364, 30, COLORS.text, 'center', 800);
   label(ctx, 'Click or press R for a rematch', VIEW.w / 2, 430, 20, COLORS.muted, 'center', 650);
 }
 

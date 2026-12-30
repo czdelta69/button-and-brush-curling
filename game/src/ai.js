@@ -56,20 +56,28 @@ function candidates(stones, team) {
   return list;
 }
 
-export function chooseShot(stones, team, stonesLeftAfter, hammerTeam, rng) {
+const STYLE_BONUS = {
+  draw: { draw: 2.2, guard: 0.9, 'hit-and-roll': -0.4, takeout: -1.4 },
+  balanced: { draw: 1.3, guard: 0.9, 'hit-and-roll': 0.1, takeout: -0.7 },
+  takeout: { draw: 0.2, guard: 0.2, 'hit-and-roll': 0.9, takeout: 0.8 },
+};
+
+export function chooseShot(stones, team, stonesLeftAfter, hammerTeam, rng, rival = null) {
+  const style = STYLE_BONUS[rival ? rival.callStyle : 'balanced'];
+  const noiseScale = rival ? rival.noise : 1;
   let best = null;
   for (const cand of candidates(stones, team)) {
     for (const speedTrim of [-9, 0, 9]) {
       const settled = simulate(stones, team, cand.angle, cand.speed + speedTrim, cand.spin, null);
-      const styleBonus = { draw: 1.3, guard: 0.9, 'hit-and-roll': 0.1, takeout: -0.7 }[cand.kind] || 0;
+      const styleBonus = style[cand.kind] || 0;
       const value = settledValue(settled, team, stonesLeftAfter, hammerTeam) + styleBonus;
       if (!best || value > best.value) best = { ...cand, speed: cand.speed + speedTrim, value };
     }
   }
   // Execution noise: small on draws, larger when it throws heat.
-  const wobble = best.kind === 'takeout' ? 0.0038 : 0.0026;
+  const wobble = (best.kind === 'takeout' ? 0.0038 : 0.0026) * noiseScale;
   best.angle += (rng() * 2 - 1) * wobble;
-  best.speed += (rng() * 2 - 1) * (best.kind === 'takeout' ? 9 : 6);
+  best.speed += (rng() * 2 - 1) * (best.kind === 'takeout' ? 9 : 6) * noiseScale;
   best.speed = Math.max(ICE.minSpeed, Math.min(ICE.maxSpeed, best.speed));
   return best;
 }

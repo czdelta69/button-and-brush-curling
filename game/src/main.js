@@ -8,6 +8,7 @@ import { chooseShot, shotCallLabel } from './ai.js';
 import { drawScene, houseSummary } from './render.js';
 import { attachInput } from './input.js';
 import { initAudio, setSlideSound, stoneClick, releaseThump, endChime } from './audio.js';
+import { MODES, RIVALS, modeByIndex, rivalByIndex, DRILL_SETUPS } from './modes.js';
 
 const canvas = document.getElementById('rink');
 const ctx = canvas.getContext('2d');
@@ -25,22 +26,40 @@ const state = {
   previewPath: [], sweeping: false, sweepKey: false, mouseDown: false,
   shotClock: 30, message: '', messageAt: 0, phaseAt: performance.now(),
   aiShot: null, lastScorer: -1,
+  modeIndex: 0, rivalIndex: 1, mode: MODES[0], rival: RIVALS[1],
+  endsTotal: MATCH.ends, stonesPerEnd: MATCH.stonesPerEnd,
 };
 
 function say(text) { state.message = text; state.messageAt = performance.now(); }
 function setPhase(phase) { state.phase = phase; state.phaseAt = performance.now(); }
 
 function startMatch() {
+  state.mode = modeByIndex(state.modeIndex);
+  state.rival = rivalByIndex(state.rivalIndex);
+  state.endsTotal = state.mode.ends;
+  state.stonesPerEnd = state.mode.stonesPerEnd;
   state.end = 1; state.hammer = 1; state.totals = [0, 0]; state.endScores = [];
   startEnd();
 }
 
 function startEnd() {
   state.stones = []; state.delivered = null; state.trail = []; state.counting = [];
-  state.stonesLeft = [MATCH.stonesPerEnd, MATCH.stonesPerEnd];
+  state.stonesLeft = [state.stonesPerEnd, state.stonesPerEnd];
+  if (state.mode.id === 'drills') {
+    const setup = DRILL_SETUPS[(state.end - 1) % DRILL_SETUPS.length];
+    for (const p of setup) {
+      const s = makeStone(p.team, SHEET.teeX + p.dx, SHEET.teeY + p.dy);
+      s.touched = true; s.angle = 0.7;
+      state.stones.push(s);
+    }
+    state.hammer = 0;
+  }
+  state.counting = scoreEnd(state.stones).counting;
   state.turn = 1 - state.hammer;      // hammer throws last
   beginTurn();
-  say(`End ${state.end} — ${TEAMS[state.hammer].name} has the hammer 🔨`);
+  say(state.mode.id === 'drills'
+    ? `Drill ${state.end} — last stone decides. Steal it!`
+    : `End ${state.end} — ${state.hammer === 0 ? 'YOU' : state.rival.name} has the hammer 🔨`);
 }
 
 function beginTurn() {
@@ -93,8 +112,8 @@ function finishDelivery() {
     say('Hogged! Pulled from play.');
   }
   state.counting = scoreEnd(state.stones).counting;
-  const thrown = MATCH.stonesPerEnd * 2 - state.stonesLeft[0] - state.stonesLeft[1];
-  if (thrown >= MATCH.stonesPerEnd * 2) { finishEnd(); return; }
+  const thrown = state.stonesPerEnd * 2 - state.stonesLeft[0] - state.stonesLeft[1];
+  if (thrown >= state.stonesPerEnd * 2) { finishEnd(); return; }
   state.turn = 1 - state.turn;
   if (state.stonesLeft[state.turn] === 0) state.turn = 1 - state.turn;
   beginTurn();
@@ -117,13 +136,13 @@ function finishEnd() {
   say(result.team === -1
     ? `End ${state.end} blanked — hammer stays with ${TEAMS[state.hammer].name}.`
     : `${TEAMS[result.team].name} scores ${result.points} in end ${state.end}!`);
-  setPhase(state.end >= MATCH.ends ? 'matchEnd' : 'endBreak');
+  setPhase(state.end >= state.endsTotal ? 'matchEnd' : 'endBreak');
 }
 
 function aiDeliver() {
-  const shot = chooseShot(state.stones, 1, state.stonesLeft[1] - 1, state.hammer, rng);
+  const shot = chooseShot(state.stones, 1, state.stonesLeft[1] - 1, state.hammer, rng, state.rival);
   state.aiShot = shot;
-  say(`Teal skip calls: ${shotCallLabel(shot)}`);
+  say(`${state.rival.name} calls: ${shotCallLabel(shot)}`);
   deliver(shot.angle, shot.speed, shot.spin);
 }
 
@@ -157,7 +176,19 @@ attachInput(canvas, {
     if (!down) return;
     initAudio();
     if (code === 'KeyR') { startMatch(); return; }
-    if (state.phase === 'title' && code === 'Space') { startMatch(); return; }
+    if (state.phase === 'title') {
+      if (code === 'Digit1') state.modeIndex = 0;
+      if (code === 'Digit2') state.modeIndex = 1;
+      if (code === 'Digit3') state.modeIndex = 2;
+      if (code === 'KeyQ') state.rivalIndex = Math.max(0, state.rivalIndex - 1);
+      if (code === 'KeyW') state.rivalIndex = Math.min(RIVALS.length - 1, state.rivalIndex + 1);
+      state.mode = modeByIndex(state.modeIndex);
+      state.rival = rivalByIndex(state.rivalIndex);
+      state.endsTotal = state.mode.ends;
+      state.stonesPerEnd = state.mode.stonesPerEnd;
+      if (code === 'Space') startMatch();
+      return;
+    }
     if (state.phase === 'endBreak' && (code === 'Space' || code === 'Enter')) {
       state.end += 1; startEnd(); return;
     }
@@ -196,7 +227,7 @@ function frame(now) {
   if (state.phase === 'aiThink' && now - state.phaseAt > 1150) aiDeliver();
   if (state.phase === 'endBreak' && now - state.phaseAt > 4200) { state.end += 1; startEnd(); }
 
-  if (state.phase === 'sliding') {
+  if (state.phase === 'sliding' && !state.frozen) {
     const playerStone = state.delivered && state.delivered.team === 0;
     state.sweeping = playerStone && (state.mouseDown || state.sweepKey);
     // The AI sweeps its own draws when they look light.
@@ -230,8 +261,11 @@ function poseStone(team, x, y, angle = 0.6) {
 }
 
 function poseShotScene(kind) {
-  state.end = 3; state.hammer = 0; state.totals = [4, 3];
-  state.endScores = [[2, 0], [0, 3]];
+  state.modeIndex = 0; state.rivalIndex = 2;
+  state.mode = modeByIndex(0); state.rival = rivalByIndex(2);
+  state.endsTotal = 8; state.stonesPerEnd = 8;
+  state.end = 5; state.hammer = 0; state.totals = [5, 4];
+  state.endScores = [[2, 0], [0, 2], [1, 0], [2, 2]];
   state.stonesLeft = [2, 2];
   state.turn = 0;
   poseStone(1, SHEET.teeX + 8, SHEET.teeY - 14, 0.4);          // teal sitting shot
@@ -261,25 +295,25 @@ function poseShotScene(kind) {
       });
     }
     setPhase('sliding');
-    say('Sweep! Crimson draw curling to the button…');
+    say('Sweep! Draw curling to the button — hammer end!');
     state.messageAt = performance.now();
   } else if (kind === 'aim') {
     state.aimAngle = -0.028; state.aimSpeed = 452; state.aimSpin = 1;
     updatePreview();
     setPhase('aim');
-    say('Hit weight called — take out the teal shot stone.');
+    say('Hit weight called — take out Ingrid’s shot stone!');
     state.messageAt = performance.now();
   } else if (kind === 'end') {
-    state.endScores = [[2, 0], [0, 3], [2, 0]];
-    state.totals = [6, 3];
-    state.end = 3; state.hammer = 1;
+    state.endScores = [[2, 0], [0, 2], [1, 0], [2, 2], [2, 0]];
+    state.totals = [7, 4];
+    state.end = 5; state.hammer = 1;
     state.stonesLeft = [0, 0];
     setPhase('endBreak');
-    say('YOU scores 2 in end 3! Hammer passes to AI 🔨');
+    say('YOU score 2 in end 5! Hammer to Ingrid 🔨');
     state.messageAt = performance.now();
   }
 }
 
 const shotKind = params.get('shot');
-if (shotKind) poseShotScene(shotKind);
+if (shotKind) { poseShotScene(shotKind); state.frozen = true; }
 requestAnimationFrame(frame);
